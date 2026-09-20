@@ -1,0 +1,12 @@
+{
+  "name": "cardano-aiken-verify",
+  "description": "Compile-checks Aiken smart contract code against the real Aiken compiler before presenting it as correct, using the cardano-mcp server bundled with this plugin.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Emmanuel Titi"
+  },
+  "homepage": "https://github.com/lidonation/Cardano-mcp",
+  "repository": "https://github.com/lidonation/Cardano-mcp",
+  "license": "MIT",
+  "keywords": ["cardano", "aiken", "smart-contracts", "blockchain", "verification"]
+}

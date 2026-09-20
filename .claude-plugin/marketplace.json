@@ -1,0 +1,16 @@
+{
+  "name": "cardano-mcp-plugins",
+  "description": "Claude Code plugins for Cardano smart-contract development, built on the cardano-mcp server.",
+  "version": "0.1.0",
+  "owner": {
+    "name": "Emmanuel Titi"
+  },
+  "plugins": [
+    {
+      "name": "cardano-aiken-verify",
+      "description": "Compile-checks Aiken smart contract code against the real Aiken compiler before presenting it as correct.",
+      "version": "0.1.0",
+      "source": "./plugin"
+    }
+  ]
+}
