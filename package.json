@@ -2,6 +2,7 @@
     "name": "cardano-mcp",
     "version": "0.1.0",
     "description": "Production-grade MCP server for Cardano blockchain development",
+    "license": "MIT",
     "type": "module",
     "main": "dist/index.js",
     "scripts": {

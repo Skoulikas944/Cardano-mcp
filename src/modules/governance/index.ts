@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { koios } from "../../lib/koios.js";
 import type {
   DRepInfo,
+  GovernanceProposal,
   Vote,
   CommitteeMember,
   GovActionType,
@@ -10,7 +11,34 @@ import type {
   VoterRole,
 } from "../../types/cardano.js";
 
-const IPFS_GATEWAY = "https://ipfs.lidonation.com/ipfs";
+// Gateways are tried in order; the first one to serve valid JSON wins.
+// A single hardcoded gateway is a single point of failure for every
+// governance tool that enriches data from CIP-100/108/119 metadata, so we
+// fall back to well-known public IPFS gateways when the primary is down
+// or slow.
+const IPFS_GATEWAYS = [
+  "https://ipfs.lidonation.com/ipfs",
+  "https://ipfs.io/ipfs",
+  "https://dweb.link/ipfs",
+];
+
+// CIP-100/108/119 metadata documents are content-addressed (IPFS) or, less
+// commonly, plain immutable URLs — once fetched successfully they never
+// change, so we cache them in memory for the life of this process instead
+// of re-fetching the same DRep/proposal metadata on every tool call. The
+// cache is bounded (FIFO eviction) so a long-running server can't grow
+// this without limit. Only successful fetches are cached; failures are
+// retried on the next call in case the outage was transient.
+const CIP100_CACHE_MAX_ENTRIES = 500;
+const cip100Cache = new Map<string, CipMetadataDocument>();
+
+function cacheCip100(url: string, doc: CipMetadataDocument): void {
+  if (cip100Cache.size >= CIP100_CACHE_MAX_ENTRIES) {
+    const oldestKey = cip100Cache.keys().next().value;
+    if (oldestKey !== undefined) cip100Cache.delete(oldestKey);
+  }
+  cip100Cache.set(url, doc);
+}
 
 function ok(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -23,14 +51,57 @@ function err(message: string) {
   };
 }
 
+// ── CIP-100/108/119 metadata shapes ─────────────────────────────────────────
+// These documents are arbitrary JSON-LD fetched from IPFS, so we model only
+// the fields this module actually reads and keep everything else as unknown
+// rather than reaching for `any`.
+
+interface CipReference {
+  "@type"?: string;
+  label?: string;
+  uri: string;
+}
+
+interface CipMetadataBody {
+  title?: string;
+  abstract?: string;
+  rationale?: string;
+  motivation?: string;
+  givenName?: string;
+  name?: string;
+  motivations?: string;
+  bio?: string;
+  objectives?: string;
+  qualifications?: string;
+  paymentAddress?: string;
+  references?: CipReference[];
+  withdrawal_amount?: string;
+  [key: string]: unknown;
+}
+
+interface CipMetadataDocument {
+  body?: CipMetadataBody;
+  [key: string]: unknown;
+}
+
+// Koios' /proposal_list response carries a couple of fields the shared
+// GovernanceProposal type doesn't model: the parsed on-chain metadata blob
+// (when Koios has indexed it) and, for TreasuryWithdrawal actions, the
+// withdrawal amount.
+interface RawGovernanceProposal extends GovernanceProposal {
+  meta_json?: CipMetadataDocument | null;
+  withdrawal_amount?: string | null;
+}
+
+// /drep_votes additionally tags each vote with the action type being voted on.
+interface DRepVote extends Vote {
+  gov_action_type?: string | null;
+}
+
 // ── IPFS helpers ─────────────────────────────────────────────────────────────
 
-async function fetchCip100(url: string | null): Promise<Record<string, any> | null> {
-  if (!url) return null;
+async function fetchFromGateway(endpoint: string): Promise<CipMetadataDocument | null> {
   try {
-    const endpoint = url.startsWith("ipfs://")
-      ? `${IPFS_GATEWAY}/${url.slice(7)}`
-      : url;
     const res = await fetch(endpoint, {
       signal: AbortSignal.timeout(5000),
       headers: { Accept: "application/json" },
@@ -38,29 +109,52 @@ async function fetchCip100(url: string | null): Promise<Record<string, any> | nu
     if (!res.ok) return null;
     const ct = res.headers.get("content-type") ?? "";
     if (!ct.includes("json")) return null;
-    return res.json() as Promise<Record<string, any>>;
+    return (await res.json()) as CipMetadataDocument;
   } catch {
     return null;
   }
 }
 
-function extractProposalMeta(doc: Record<string, any>): {
+async function fetchCip100(url: string | null): Promise<CipMetadataDocument | null> {
+  if (!url) return null;
+
+  const cached = cip100Cache.get(url);
+  if (cached) return cached;
+
+  if (!url.startsWith("ipfs://")) {
+    const doc = await fetchFromGateway(url);
+    if (doc) cacheCip100(url, doc);
+    return doc;
+  }
+
+  const cid = url.slice(7);
+  for (const gateway of IPFS_GATEWAYS) {
+    const doc = await fetchFromGateway(`${gateway}/${cid}`);
+    if (doc) {
+      cacheCip100(url, doc);
+      return doc;
+    }
+  }
+  return null;
+}
+
+function extractProposalMeta(doc: CipMetadataDocument | null | undefined): {
   title: string | null;
   abstract: string | null;
   rationale: string | null;
   motivation: string | null;
 } {
-  const body = (doc?.body ?? {}) as Record<string, any>;
+  const body = doc?.body ?? {};
   return {
-    title:      (body.title as string)      ?? null,
-    abstract:   (body.abstract as string)   ?? null,
-    rationale:  (body.rationale as string)  ?? null,
-    motivation: (body.motivation as string) ?? null,
+    title:      body.title      ?? null,
+    abstract:   body.abstract   ?? null,
+    rationale:  body.rationale  ?? null,
+    motivation: body.motivation ?? null,
   };
 }
 
 // CIP-119 DRep metadata fields
-function extractDRepMeta(doc: Record<string, any>): {
+function extractDRepMeta(doc: CipMetadataDocument | null | undefined): {
   name: string | null;
   bio: string | null;
   objectives: string | null;
@@ -68,17 +162,17 @@ function extractDRepMeta(doc: Record<string, any>): {
   paymentAddress: string | null;
   references: Array<{ type: string; label: string; uri: string }>;
 } {
-  const body = (doc?.body ?? {}) as Record<string, any>;
+  const body = doc?.body ?? {};
   const refs: Array<{ type: string; label: string; uri: string }> = [];
-  for (const r of (body.references as any[]) ?? []) {
+  for (const r of body.references ?? []) {
     if (r?.uri) refs.push({ type: r["@type"] ?? "Link", label: r.label ?? "", uri: r.uri });
   }
   return {
-    name:           (body.givenName as string)      ?? (body.name as string)       ?? null,
-    bio:            (body.motivations as string)    ?? (body.bio as string)        ?? null,
-    objectives:     (body.objectives as string)     ?? null,
-    qualifications: (body.qualifications as string) ?? null,
-    paymentAddress: (body.paymentAddress as string) ?? null,
+    name:           body.givenName   ?? body.name ?? null,
+    bio:            body.motivations ?? body.bio  ?? null,
+    objectives:     body.objectives     ?? null,
+    qualifications: body.qualifications ?? null,
+    paymentAddress: body.paymentAddress ?? null,
     references:     refs,
   };
 }
@@ -168,15 +262,15 @@ export function registerGovernanceModule(server: McpServer): void {
         const body: Record<string, unknown> = {};
         if (status) body["_proposal_status"] = status;
 
-        const raw = await koios<any[]>("/proposal_list", body);
+        const raw = await koios<RawGovernanceProposal[]>("/proposal_list", body);
 
         const filtered = action_type
-          ? raw.filter((p: any) => p.gov_action_type === action_type)
+          ? raw.filter((p) => p.gov_action_type === action_type)
           : raw;
 
         // Enrich each proposal with IPFS metadata where Koios hasn't indexed it
         const enriched = await Promise.all(
-          filtered.map(async (p: any) => {
+          filtered.map(async (p) => {
             let meta = extractProposalMeta(p.meta_json ?? {});
 
             if (!meta.title && p.meta_url) {
@@ -239,15 +333,15 @@ export function registerGovernanceModule(server: McpServer): void {
     async ({ proposal_id }) => {
       try {
         const [proposals, votes] = await Promise.all([
-          koios<any[]>("/proposal_list", { _proposal_ids: [proposal_id] }),
-          koios<any[]>("/proposal_votes", { _proposal_id: proposal_id }).catch(() => [] as any[]),
+          koios<RawGovernanceProposal[]>("/proposal_list", { _proposal_ids: [proposal_id] }),
+          koios<Vote[]>("/proposal_votes", { _proposal_id: proposal_id }).catch(() => [] as Vote[]),
         ]);
 
         if (proposals.length === 0) {
           throw new Error(`Proposal ${proposal_id} not found`);
         }
 
-        const p = proposals[0];
+        const p = proposals[0]!;
 
         // Enrich with full IPFS metadata
         let meta = extractProposalMeta(p.meta_json ?? {});
@@ -260,9 +354,9 @@ export function registerGovernanceModule(server: McpServer): void {
         const tally = { yes: 0, no: 0, abstain: 0 };
         const byRole: Record<string, { yes: number; no: number; abstain: number }> = {};
 
-        for (const v of votes as any[]) {
-          const choice = ((v.vote ?? "") as string).toLowerCase() as "yes" | "no" | "abstain";
-          const role   = ((v.voter_role ?? "unknown") as string).toLowerCase();
+        for (const v of votes) {
+          const choice = (v.vote ?? "").toLowerCase() as "yes" | "no" | "abstain";
+          const role   = (v.voter_role ?? "unknown").toLowerCase();
           if (!byRole[role]) byRole[role] = { yes: 0, no: 0, abstain: 0 };
           if (choice === "yes" || choice === "no" || choice === "abstain") {
             tally[choice]++;
@@ -448,7 +542,7 @@ export function registerGovernanceModule(server: McpServer): void {
         // Fetch DRep info and votes in parallel
         const [dreps, votes] = await Promise.all([
           koios<DRepInfo[]>("/drep_info", { _drep_ids: [drep_id] }),
-          koios<any[]>("/drep_votes", { _drep_id: drep_id }).catch(() => [] as any[]),
+          koios<DRepVote[]>("/drep_votes", { _drep_id: drep_id }).catch(() => [] as DRepVote[]),
         ]);
 
         if (dreps.length === 0) throw new Error(`DRep ${drep_id} not found`);
@@ -462,9 +556,9 @@ export function registerGovernanceModule(server: McpServer): void {
         const totals = { yes: 0, no: 0, abstain: 0 };
         const byActionType: Record<string, { yes: number; no: number; abstain: number }> = {};
 
-        for (const v of votes as any[]) {
-          const choice = ((v.vote ?? "") as string).toLowerCase() as "yes" | "no" | "abstain";
-          const actionType: string = (v.gov_action_type as string) ?? "Unknown";
+        for (const v of votes) {
+          const choice = (v.vote ?? "").toLowerCase() as "yes" | "no" | "abstain";
+          const actionType: string = v.gov_action_type ?? "Unknown";
           if (!byActionType[actionType]) byActionType[actionType] = { yes: 0, no: 0, abstain: 0 };
           if (choice === "yes" || choice === "no" || choice === "abstain") {
             totals[choice]++;
@@ -486,10 +580,11 @@ export function registerGovernanceModule(server: McpServer): void {
         };
 
         // Most recent 10 votes
-        const recentVotes = (votes as any[])
-          .sort((a: any, b: any) => (b.block_time ?? 0) - (a.block_time ?? 0))
+        const recentVotes = votes
+          .slice()
+          .sort((a, b) => (b.block_time ?? 0) - (a.block_time ?? 0))
           .slice(0, 10)
-          .map((v: any) => ({
+          .map((v) => ({
             proposal_id:    v.proposal_id,
             gov_action_type: v.gov_action_type ?? null,
             vote:           v.vote,

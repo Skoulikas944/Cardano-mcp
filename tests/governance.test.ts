@@ -68,7 +68,11 @@ describe("governance module", () => {
 
   describe("get_proposal_details", () => {
     it("returns first proposal from list", async () => {
-      koiosMock.mockResolvedValueOnce(proposalFixture);
+      // The handler fetches the proposal and its votes in parallel
+      // (koios is called twice: /proposal_list, then /proposal_votes).
+      koiosMock
+        .mockResolvedValueOnce(proposalFixture)
+        .mockResolvedValueOnce([]);
 
       const result = await server.tools["get_proposal_details"]!.handler({
         proposal_id: proposalFixture[0]!.proposal_id,
@@ -76,11 +80,13 @@ describe("governance module", () => {
 
       expect(result.isError).toBeUndefined();
       const data = JSON.parse(result.content[0].text);
-      expect(data.deposit).toBe("1000000000");
+      expect(data.deposit_lovelace).toBe("1000000000");
     });
 
     it("returns error when proposal not found", async () => {
-      koiosMock.mockResolvedValueOnce([]);
+      koiosMock
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
 
       const result = await server.tools["get_proposal_details"]!.handler({
         proposal_id: "gov_action1notexist",
