@@ -1,0 +1,12 @@
+{
+  "name": "cardano-status-codes",
+  "description": "Catalog of the error shapes cardano-mcp tools actually surface (Blockfrost/Koios/Maestro/Kupo HTTP failures, CBOR decode errors, ledger-rejected transactions) with likely causes and fixes, so failures get diagnosed instead of guessed at.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Emmanuel Titi"
+  },
+  "homepage": "https://github.com/lidonation/Cardano-mcp",
+  "repository": "https://github.com/lidonation/Cardano-mcp",
+  "license": "MIT",
+  "keywords": ["cardano", "errors", "diagnostics", "blockfrost", "koios"]
+}

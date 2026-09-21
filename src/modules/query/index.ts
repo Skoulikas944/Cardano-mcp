@@ -231,6 +231,11 @@ export function registerQueryModule(server: McpServer): void {
 
         return ok({
           network: NETWORK,
+          is_mainnet: NETWORK === "mainnet",
+          warning:
+            NETWORK === "mainnet"
+              ? "MAINNET is active — transactions submitted here move real ADA and real assets."
+              : `${NETWORK} is a testnet — transactions here have no real-world value.`,
           endpoints: {
             blockfrost: BLOCKFROST_BASE_URL,
             koios: KOIOS_BASE_URL,

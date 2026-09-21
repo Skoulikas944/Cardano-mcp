@@ -1,0 +1,12 @@
+{
+  "name": "cardano-concepts",
+  "description": "Grounds eUTxO, Aiken, and CIP-1694 governance answers in this repo's own reference docs (src/resources/*.md) instead of general model knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Emmanuel Titi"
+  },
+  "homepage": "https://github.com/lidonation/Cardano-mcp",
+  "repository": "https://github.com/lidonation/Cardano-mcp",
+  "license": "MIT",
+  "keywords": ["cardano", "eutxo", "governance", "cip-1694", "documentation"]
+}

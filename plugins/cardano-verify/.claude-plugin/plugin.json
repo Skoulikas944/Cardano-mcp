@@ -1,0 +1,12 @@
+{
+  "name": "cardano-verify",
+  "description": "Verification-over-trust guardrails on top of the cardano-mcp server: compile-checks Aiken code against the real compiler before presenting it as correct, and confirms network + transaction details before submit_transaction moves real funds.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Emmanuel Titi"
+  },
+  "homepage": "https://github.com/lidonation/Cardano-mcp",
+  "repository": "https://github.com/lidonation/Cardano-mcp",
+  "license": "MIT",
+  "keywords": ["cardano", "aiken", "smart-contracts", "blockchain", "verification", "transaction-safety"]
+}

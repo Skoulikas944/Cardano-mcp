@@ -30,11 +30,88 @@ function err(message: string) {
   };
 }
 
+const STDLIB_VERSION = "v3.1.0";
+
+interface CompileResult {
+  status: "ok" | "error" | "unavailable";
+  stdout: string;
+  stderr: string;
+}
+
+function aikenProjectSlug(name: string): string {
+  const sanitized = name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `local/${sanitized || "project"}`;
+}
+
+/**
+ * Compiles Aiken source in a throwaway project and reports the real compiler
+ * output. Uses `aiken build` rather than `aiken check` — `check` has been
+ * observed to exit 0 even on parse errors when stdout isn't a TTY (as is
+ * always the case here, since this runs via execFile), while `build` fails
+ * reliably and with the same diagnostics.
+ */
+async function compileAikenProject(
+  code: string,
+  projectName: string,
+  aikenPath: string
+): Promise<CompileResult> {
+  const { mkdtempSync, writeFileSync, rmSync, mkdirSync } = await import("fs");
+  const { tmpdir } = await import("os");
+
+  const tmpDir = mkdtempSync(join(tmpdir(), "cardano-mcp-aiken-"));
+  try {
+    const aikenToml = `name = "${aikenProjectSlug(projectName)}"
+version = "0.0.0"
+
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "${STDLIB_VERSION}"
+source = "github"
+
+[config]
+`;
+    writeFileSync(join(tmpDir, "aiken.toml"), aikenToml);
+    mkdirSync(join(tmpDir, "validators"));
+    writeFileSync(join(tmpDir, "validators", "temp.ak"), code);
+
+    const { stdout, stderr } = await execFileAsync(
+      aikenPath,
+      ["build"],
+      { cwd: tmpDir, timeout: 60_000 }
+    );
+
+    return { status: "ok", stdout: stdout.trim(), stderr: stderr.trim() };
+  } catch (e: unknown) {
+    const execErr = e as { code?: string; stdout?: string; stderr?: string; message?: string };
+    if (execErr.code === "ENOENT") {
+      return {
+        status: "unavailable",
+        stdout: "",
+        stderr:
+          `The 'aiken' CLI was not found at '${aikenPath}'. This code has NOT been ` +
+          "compile-checked — install Aiken (https://aiken-lang.org/installation-instructions) " +
+          "or pass aiken_path to point at the binary.",
+      };
+    }
+    return {
+      status: "error",
+      stdout: execErr.stdout?.trim() ?? "",
+      stderr: execErr.stderr?.trim() ?? execErr.message ?? String(e),
+    };
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 const VALIDATOR_TEMPLATES: Record<string, string> = {
-  simple_lock: `use cardano/transaction.{Transaction, OutputReference}
+  simple_lock: `use aiken/collection/list
+use cardano/transaction.{Transaction, OutputReference}
 
 /// A simple validator that requires a specific PubKeyHash to sign.
-/// Replace OWNER_PKH with the actual public key hash bytes.
+/// Replace the placeholder bytes below with the actual public key hash.
 validator simple_lock {
   spend(
     _datum: Option<Data>,
@@ -42,7 +119,7 @@ validator simple_lock {
     _own_ref: OutputReference,
     tx: Transaction,
   ) {
-    let owner_pkh: ByteArray = #"REPLACE_WITH_OWNER_PKH"
+    let owner_pkh: ByteArray = #"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
     list.any(tx.extra_signatories, fn(sig) { sig == owner_pkh })
   }
 }
@@ -51,7 +128,7 @@ validator simple_lock {
 use cardano/transaction.{Transaction, OutputReference}
 
 /// Funds can only be spent after a specific POSIX timestamp.
-/// Replace UNLOCK_TIME with the POSIX millisecond timestamp.
+/// Replace the placeholder value below with the POSIX millisecond timestamp.
 validator time_lock {
   spend(
     _datum: Option<Data>,
@@ -59,17 +136,18 @@ validator time_lock {
     _own_ref: OutputReference,
     tx: Transaction,
   ) {
-    let unlock_time: Int = REPLACE_WITH_POSIX_MS
+    let unlock_time: Int = 1_735_689_600_000
     interval.is_entirely_after(tx.validity_range, unlock_time)
   }
 }
 `,
-  multisig: `use cardano/transaction.{Transaction, OutputReference}
+  multisig: `use aiken/collection/list
+use cardano/transaction.{Transaction, OutputReference}
 
 /// M-of-N multisig: requires at least \`threshold\` signatories from \`signers\`.
-type Datum {
-  signers: List<ByteArray>  // PubKeyHashes
-  threshold: Int
+pub type Datum {
+  signers: List<ByteArray>,
+  threshold: Int,
 }
 
 validator multisig {
@@ -93,16 +171,17 @@ validator multisig {
 }
 `,
   vesting: `use aiken/interval
+use aiken/collection/list
 use cardano/transaction.{Transaction, OutputReference}
 
 /// Vesting contract: beneficiary can claim after cliff; owner can cancel before.
-type Datum {
-  beneficiary: ByteArray  // PubKeyHash
-  owner: ByteArray        // PubKeyHash
-  cliff_time: Int         // POSIX milliseconds
+pub type Datum {
+  beneficiary: ByteArray,
+  owner: ByteArray,
+  cliff_time: Int,
 }
 
-type Redeemer {
+pub type Redeemer {
   Claim
   Cancel
 }
@@ -130,15 +209,16 @@ validator vesting {
   }
 }
 `,
-  nft_mint: `use cardano/transaction.{Transaction}
+  nft_mint: `use aiken/collection/list
+use cardano/transaction.{Transaction}
 use cardano/assets.{PolicyId}
 
 /// One-shot NFT minting policy: can only mint once (tied to a specific UTxO).
-/// Set UTXO_TX_HASH and UTXO_OUTPUT_INDEX to the UTxO to consume.
+/// Replace the placeholder tx hash below with the UTxO to consume.
 validator nft_mint {
   mint(_redeemer: Data, _policy_id: PolicyId, tx: Transaction) {
-    let required_utxo_hash: ByteArray = #"REPLACE_WITH_TX_HASH"
-    let required_utxo_index: Int = 0  // REPLACE_WITH_OUTPUT_INDEX
+    let required_utxo_hash: ByteArray = #"deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+    let required_utxo_index: Int = 0
     list.any(
       tx.inputs,
       fn(input) {
@@ -148,18 +228,20 @@ validator nft_mint {
   }
 }
 `,
-  oracle: `use cardano/transaction.{Transaction, OutputReference, Input}
-use cardano/address.{Address}
+  oracle: `use aiken/collection/list
+use cardano/address.{Address, from_verification_key}
+use cardano/transaction.{Transaction, OutputReference, Input, InlineDatum}
 
 /// Oracle consumer: reads a price datum from a reference input at the oracle address.
 /// The oracle UTxO carries the current price as its inline datum.
-type OracleDatum {
-  price: Int     // price in lovelace per unit
-  timestamp: Int // POSIX milliseconds
+/// Replace the placeholder bytes below with the oracle's verification key hash.
+pub type OracleDatum {
+  price: Int,     // price in lovelace per unit
+  timestamp: Int, // POSIX milliseconds
 }
 
-type SpendDatum {
-  min_price: Int
+pub type SpendDatum {
+  min_price: Int,
 }
 
 validator oracle_consumer {
@@ -169,7 +251,8 @@ validator oracle_consumer {
     _own_ref: OutputReference,
     tx: Transaction,
   ) {
-    let oracle_address: Address = REPLACE_WITH_ORACLE_ADDRESS
+    let oracle_address: Address =
+      from_verification_key(#"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
     when datum is {
       None -> False
       Some(d) -> {
@@ -239,9 +322,9 @@ export function registerContractsModule(server: McpServer): void {
 
   server.tool(
     "validate_aiken_snippet",
-    "Validate an Aiken smart contract snippet by running `aiken check`. " +
-      "Writes the snippet to a temp project and runs the Aiken type-checker. " +
-      "Returns type errors, compilation errors, or 'OK' on success. " +
+    "Validate an Aiken smart contract snippet by running `aiken build`. " +
+      "Writes the snippet to a temp project and runs the real Aiken compiler. " +
+      "Returns type/parse errors, or 'ok' on success. " +
       "Requires the `aiken` CLI to be installed (https://aiken-lang.org/installation-instructions).",
     {
       code: z
@@ -253,43 +336,8 @@ export function registerContractsModule(server: McpServer): void {
         .describe("Path to the aiken binary (default: 'aiken', assumes it's in PATH)"),
     },
     async ({ code, aiken_path }) => {
-      const { mkdtempSync, writeFileSync, rmSync, mkdirSync } = await import("fs");
-      const { tmpdir } = await import("os");
-
-      const tmpDir = mkdtempSync(join(tmpdir(), "cardano-mcp-aiken-"));
-      try {
-        // Minimal aiken.toml project scaffold
-        const aikenToml = `name = "temp_validator"
-version = "0.0.0"
-
-[dependencies]
-aiken-lang/stdlib = { version = "v2" }
-`;
-        writeFileSync(join(tmpDir, "aiken.toml"), aikenToml);
-        mkdirSync(join(tmpDir, "validators"));
-        writeFileSync(join(tmpDir, "validators", "temp.ak"), code);
-
-        const { stdout, stderr } = await execFileAsync(
-          aiken_path,
-          ["check", "--no-color"],
-          { cwd: tmpDir, timeout: 30_000 }
-        );
-
-        return ok({
-          status: "ok",
-          stdout: stdout.trim(),
-          stderr: stderr.trim(),
-        });
-      } catch (e: unknown) {
-        const execErr = e as { stdout?: string; stderr?: string; message?: string };
-        return ok({
-          status: "error",
-          stdout: execErr.stdout?.trim() ?? "",
-          stderr: execErr.stderr?.trim() ?? execErr.message ?? String(e),
-        });
-      } finally {
-        rmSync(tmpDir, { recursive: true, force: true });
-      }
+      const result = await compileAikenProject(code, "snippet", aiken_path);
+      return ok(result);
     }
   );
 
@@ -361,7 +409,10 @@ aiken-lang/stdlib = { version = "v2" }
   server.tool(
     "scaffold_validator",
     "Generate Aiken validator boilerplate for common Cardano smart contract patterns. " +
-      "Returns ready-to-compile Aiken source code with inline comments explaining each part. " +
+      "Returns ready-to-compile Aiken source code with inline comments explaining each part, " +
+      "and automatically compiles the generated code with the real `aiken` compiler before " +
+      "returning — the response's compile_check field reports whether it actually built cleanly, " +
+      "so the scaffold's correctness isn't just asserted. " +
       "Available templates: simple_lock, time_lock, multisig, vesting, nft_mint, oracle.",
     {
       template: z
@@ -379,24 +430,35 @@ aiken-lang/stdlib = { version = "v2" }
         .string()
         .default("my_contract")
         .describe("Name for the Aiken project (used in aiken.toml)"),
+      aiken_path: z
+        .string()
+        .default("aiken")
+        .describe("Path to the aiken binary (default: 'aiken', assumes it's in PATH)"),
     },
-    async ({ template, project_name }) => {
+    async ({ template, project_name, aiken_path }) => {
       try {
         const code = VALIDATOR_TEMPLATES[template];
         if (!code) {
           throw new Error(`Unknown template: ${template}`);
         }
 
-        const aikenToml = `name = "${project_name}"
+        const compileCheck = await compileAikenProject(code, project_name, aiken_path);
+
+        const aikenToml = `name = "${aikenProjectSlug(project_name)}"
 version = "0.0.0"
 
-[dependencies]
-aiken-lang/stdlib = { version = "v2" }
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "${STDLIB_VERSION}"
+source = "github"
+
+[config]
 `;
 
         return ok({
           template,
           project_name,
+          compile_check: compileCheck,
           files: {
             "aiken.toml": aikenToml,
             [`validators/${template}.ak`]: code,
@@ -404,10 +466,9 @@ aiken-lang/stdlib = { version = "v2" }
           next_steps: [
             "1. Create a directory: mkdir " + project_name + " && cd " + project_name,
             "2. Write the files above to their respective paths",
-            "3. Run: aiken check  (to type-check)",
-            "4. Run: aiken build  (to compile to plutus.json)",
-            "5. The compiled script is in plutus.json → validators[0].compiledCode",
-            "6. Use get_script_info with the script hash after deployment to verify",
+            "3. Run: aiken build  (to type-check and compile to plutus.json)",
+            "4. The compiled script is in plutus.json → validators[0].compiledCode",
+            "5. Use get_script_info with the script hash after deployment to verify",
           ],
         });
       } catch (e: unknown) {

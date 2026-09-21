@@ -1,0 +1,12 @@
+{
+  "name": "cardano-tooling",
+  "description": "Checks whether the local Kupo/Yaci Store indexer sidecars the indexer module depends on are actually reachable before calling them, instead of letting calls fail with a raw connection error.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Emmanuel Titi"
+  },
+  "homepage": "https://github.com/lidonation/Cardano-mcp",
+  "repository": "https://github.com/lidonation/Cardano-mcp",
+  "license": "MIT",
+  "keywords": ["cardano", "kupo", "yaci-store", "indexer", "local-devnet"]
+}

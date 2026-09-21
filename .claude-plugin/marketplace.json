@@ -1,16 +1,34 @@
 {
   "name": "cardano-mcp-plugins",
   "description": "Claude Code plugins for Cardano smart-contract development, built on the cardano-mcp server.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "owner": {
     "name": "Emmanuel Titi"
   },
   "plugins": [
     {
-      "name": "cardano-aiken-verify",
-      "description": "Compile-checks Aiken smart contract code against the real Aiken compiler before presenting it as correct.",
+      "name": "cardano-verify",
+      "description": "Compile-checks Aiken code against the real compiler and confirms network + transaction details before submit_transaction moves real funds.",
       "version": "0.1.0",
-      "source": "./plugin"
+      "source": "./plugins/cardano-verify"
+    },
+    {
+      "name": "cardano-concepts",
+      "description": "Grounds eUTxO, Aiken, and CIP-1694 governance answers in this repo's own reference docs instead of general model knowledge.",
+      "version": "0.1.0",
+      "source": "./plugins/cardano-concepts"
+    },
+    {
+      "name": "cardano-status-codes",
+      "description": "Catalog of the error shapes cardano-mcp tools actually surface, with likely causes and fixes.",
+      "version": "0.1.0",
+      "source": "./plugins/cardano-status-codes"
+    },
+    {
+      "name": "cardano-tooling",
+      "description": "Checks whether local Kupo/Yaci Store indexer sidecars are reachable before calling the indexer module's tools.",
+      "version": "0.1.0",
+      "source": "./plugins/cardano-tooling"
     }
   ]
 }

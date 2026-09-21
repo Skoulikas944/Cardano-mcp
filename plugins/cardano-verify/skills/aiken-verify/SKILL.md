@@ -1,6 +1,6 @@
 ---
 description: Compile-checks Aiken smart contract code against the real Aiken compiler before presenting it as correct. Use whenever writing, editing, reviewing, or answering questions about Aiken validator code for Cardano, or when the user asks "does this compile", "check this Aiken code", or "validate this validator".
-allowed-tools: mcp__plugin_cardano-aiken-verify_cardano-mcp__validate_aiken_snippet
+allowed-tools: mcp__plugin_cardano-verify_cardano-mcp__validate_aiken_snippet
 ---
 
 # Aiken verify-before-trust
@@ -17,18 +17,23 @@ correct without actually compiling it.
    test) that is about to be shown to the user.
 2. Call `validate_aiken_snippet` (from the `cardano-mcp` server bundled with
    this plugin) with that exact snippet. It shells out to the real `aiken
-   check` compiler in a temporary project and returns actual compiler output
+   build` compiler in a temporary project and returns actual compiler output
    — not a guess.
-3. If it fails, read the compiler's error output, fix the code, and validate
-   again before showing anything to the user. Do not show a failing snippet
-   as if it were final.
-4. If it succeeds, say so plainly ("compiles cleanly against aiken check")
-   before presenting the code — this is the whole point of the workflow, so
-   don't skip stating it.
-5. If the `cardano-mcp` MCP server isn't available in this session (the tool
-   call fails or is missing), say so explicitly and fall back to your best
-   understanding of Aiken syntax, clearly flagged as unverified. Never imply
-   a snippet was compiled when it wasn't.
+3. Check the returned `status` field — it's one of three states, not two:
+   - `"ok"` — compiled cleanly. Say so plainly ("compiles cleanly against
+     `aiken build`") before presenting the code.
+   - `"error"` — a real compile failure. Read the compiler's error output,
+     fix the code, and validate again before showing anything to the user.
+     Do not show a failing snippet as if it were final.
+   - `"unavailable"` — the `aiken` CLI itself wasn't found in this
+     environment; the code was **not** checked at all. Do not treat this the
+     same as a passing or failing compile — say explicitly that verification
+     couldn't run and the code is unverified, then fall back to your best
+     understanding of Aiken syntax, clearly flagged as such.
+4. If the `cardano-mcp` MCP server isn't available in this session at all
+   (the tool call fails outright rather than returning an `unavailable`
+   status), say so explicitly and fall back the same way. Never imply a
+   snippet was compiled when it wasn't.
 
 ## Why this exists
 

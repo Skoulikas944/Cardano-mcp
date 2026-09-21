@@ -7,13 +7,31 @@
 
 ## What we have built
 
-This project has two distinct parts:
+This project has four parts:
 
 ### 1. MCP Server (`src/`)
 A production-grade Model Context Protocol server that gives AI agents deep, idiomatic access to the Cardano blockchain — UTxOs, native assets, smart contracts, indexers, and on-chain governance. Developers using Claude can build full Cardano dApps without leaving their AI coding session.
 
 ### 2. Documentation site (`docs-site/`)
-A Nextra v3 static docs site deployed at `cardano-mcp.dev`. Fully built, mobile-optimised, dark-only theme. Covers installation, configuration, all 6 modules, 38 tools, and Cardano concepts.
+A Nextra v3 static docs site deployed at `cardano-mcp.dev`. Fully built, mobile-optimised, dark-only theme. Covers installation, configuration, all 6 modules, and Cardano concepts. **Note:** its tool count (`docs-site/data/tools.generated.json`) currently lags the server — see the tool count note under Completion status.
+
+### 3. Claude Code plugins (`plugins/`)
+A small marketplace of four focused Claude Code plugins built on the MCP server (registered via root `.claude-plugin/marketplace.json`), following a "verification over trust" pattern — see each plugin's own README for details:
+
+| Plugin | Purpose |
+|--------|---------|
+| `plugins/cardano-verify` | Compile-checks Aiken code against the real `aiken` compiler before presenting it as correct; confirms network + amount before `submit_transaction` runs |
+| `plugins/cardano-concepts` | Grounds eUTxO/governance answers in `src/resources/*.md` instead of general model knowledge |
+| `plugins/cardano-status-codes` | Diagnoses tool errors against a catalog of what Blockfrost/Koios/Maestro/Kupo/ledger failures actually mean |
+| `plugins/cardano-tooling` | Checks local Kupo/Yaci Store sidecars are reachable before calling the indexer module's tools |
+
+### 4. Demo app (`demo-app/`)
+A Vite + React browser client with its own Express bridge server
+(`demo-app/server.ts`) that wraps the same Blockfrost/Koios calls the MCP
+server makes and exposes them as plain HTTP endpoints — for exercising
+Cardano queries from a browser UI without going through MCP. It does not
+call the MCP server directly; it's a parallel, standalone implementation
+for demo purposes.
 
 ---
 
@@ -28,7 +46,7 @@ A Nextra v3 static docs site deployed at `cardano-mcp.dev`. Fully built, mobile-
 | txbuilder | `src/modules/txbuilder/index.ts` | 5 | ✅ Complete |
 | contracts | `src/modules/contracts/index.ts` | 7 | ✅ Complete |
 | indexer | `src/modules/indexer/index.ts` | 4 | ✅ Complete |
-| governance | `src/modules/governance/index.ts` | 12 | ✅ Complete |
+| governance | `src/modules/governance/index.ts` | 13 | ✅ Complete |
 | Entry point | `src/index.ts` | — | ✅ All modules registered |
 | Config | `src/config.ts` | — | ✅ Network-aware, env-driven |
 | Koios client | `src/lib/koios.ts` | — | ✅ Retry + rate limiting |
@@ -38,7 +56,12 @@ A Nextra v3 static docs site deployed at `cardano-mcp.dev`. Fully built, mobile-
 | CBOR codec | `src/lib/cbor.ts` | — | ✅ CSL-based encode/decode |
 | Shared types | `src/types/cardano.ts` | — | ✅ |
 
-**Total: 38 tools across 6 modules.**
+**Total: 39 tools across 6 modules** (verified by counting `server.tool(`
+registrations in each `src/modules/*/index.ts`, 2026-09-21 — this repo has
+undercounted governance's tools as 12 rather than 13 in the past; the docs
+site's generated tool list (`docs-site/data/tools.generated.json`) was not
+regenerated as part of this count fix and may still lag until
+`yarn gen:tools` is next run there).
 
 ### Docs Site — COMPLETE
 

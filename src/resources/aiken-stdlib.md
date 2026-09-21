@@ -1,6 +1,6 @@
 # Aiken Standard Library — Quick Reference
 
-Aiken is Cardano's purpose-built smart contract language. Version: `aiken-lang/stdlib v2.x`
+Aiken is Cardano's purpose-built smart contract language. Version: `aiken-lang/stdlib v3.x` — module paths below are verified against `aiken-lang/stdlib v3.1.0` (confirmed by actually compiling code against it, not assumed).
 
 ## Basic Types
 
@@ -16,13 +16,13 @@ Void        // unit type
 List<a>              // linked list
 Option<a>            // None | Some(a)
 Pair<a, b>           // (a, b) tuple
-Dict<key, value>     // ordered map (from aiken/dict)
+Dict<key, value>     // ordered map (from aiken/collection/dict)
 ```
 
-## aiken/list
+## aiken/collection/list
 
 ```aiken
-use aiken/list
+use aiken/collection/list
 
 list.length(xs)               // Int
 list.head(xs)                 // Option<a>
@@ -41,10 +41,10 @@ list.zip(xs, ys)              // List<Pair<a, b>>
 list.contains(xs, item)       // Bool (requires Eq)
 ```
 
-## aiken/bytearray
+## aiken/primitive/bytearray
 
 ```aiken
-use aiken/bytearray
+use aiken/primitive/bytearray
 
 bytearray.length(ba)          // Int
 bytearray.concat(b1, b2)      // ByteArray

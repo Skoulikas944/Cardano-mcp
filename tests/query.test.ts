@@ -185,6 +185,9 @@ describe("query module", () => {
       expect(result.isError).toBeUndefined();
       const data = JSON.parse(result.content[0].text);
       expect(data.network).toBeDefined();
+      expect(["mainnet", "preprod", "preview"]).toContain(data.network);
+      expect(typeof data.is_mainnet).toBe("boolean");
+      expect(typeof data.warning).toBe("string");
       expect(data.chain_tip.block_height).toBe(10000000);
       expect(data.chain_tip.epoch).toBe(510);
       expect(data.current_epoch.tx_count).toBe(500000);

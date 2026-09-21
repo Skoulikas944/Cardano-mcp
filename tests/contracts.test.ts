@@ -51,7 +51,7 @@ describe("contracts module", () => {
     it("returns Aiken stdlib reference", async () => {
       const result = await server.tools["get_aiken_stdlib_docs"]!.handler({});
       expect(result.isError).toBeUndefined();
-      expect(result.content[0].text).toContain("aiken/list");
+      expect(result.content[0].text).toContain("aiken/collection/list");
       expect(result.content[0].text).toContain("validator");
     });
   });
@@ -127,6 +127,7 @@ describe("contracts module", () => {
       const result = await server.tools["scaffold_validator"]!.handler({
         template: "simple_lock",
         project_name: "my_lock",
+        aiken_path: "aiken",
       });
 
       expect(result.isError).toBeUndefined();
@@ -135,7 +136,10 @@ describe("contracts module", () => {
       expect(data.files["aiken.toml"]).toContain("my_lock");
       expect(data.files["validators/simple_lock.ak"]).toContain("validator");
       expect(data.next_steps).toBeInstanceOf(Array);
-    });
+      // compile_check always present — "ok"/"error" if `aiken` is on PATH,
+      // "unavailable" (not a hard failure) if it isn't, e.g. in CI.
+      expect(["ok", "error", "unavailable"]).toContain(data.compile_check.status);
+    }, 60_000);
 
   describe("encode_plutus_data", () => {
     it("encodes PlutusData JSON back to CBOR hex", async () => {
@@ -162,17 +166,26 @@ describe("contracts module", () => {
     });
   });
 
-    it("returns all six templates without error", async () => {
-      const templates = ["simple_lock", "time_lock", "multisig", "vesting", "nft_mint", "oracle"] as const;
-      for (const template of templates) {
-        const result = await server.tools["scaffold_validator"]!.handler({
-          template,
-          project_name: "test",
-        });
-        expect(result.isError).toBeUndefined();
-        const data = JSON.parse(result.content[0].text);
-        expect(data.files[`validators/${template}.ak`]).toBeTruthy();
-      }
-    });
+    it(
+      "returns all six templates without error, and each compiles cleanly when aiken is available",
+      async () => {
+        const templates = ["simple_lock", "time_lock", "multisig", "vesting", "nft_mint", "oracle"] as const;
+        for (const template of templates) {
+          const result = await server.tools["scaffold_validator"]!.handler({
+            template,
+            project_name: "test",
+            aiken_path: "aiken",
+          });
+          expect(result.isError).toBeUndefined();
+          const data = JSON.parse(result.content[0].text);
+          expect(data.files[`validators/${template}.ak`]).toBeTruthy();
+          // Never "error" — every shipped template must actually compile
+          // against the real aiken CLI when it's available; "unavailable"
+          // is fine (means aiken isn't installed in this environment).
+          expect(data.compile_check.status).not.toBe("error");
+        }
+      },
+      120_000
+    );
   });
 });
