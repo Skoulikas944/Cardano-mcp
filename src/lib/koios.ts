@@ -51,3 +51,21 @@ export async function koios<T>(
 
   return response.json() as Promise<T>;
 }
+
+// Koios silently truncates every response to this many rows.
+const KOIOS_PAGE_SIZE = 1000;
+
+/** Fetches every page of a Koios endpoint. `path` must sort deterministically. */
+export async function koiosAll<T>(
+  path: string,
+  body?: Record<string, unknown>
+): Promise<T[]> {
+  const separator = path.includes("?") ? "&" : "?";
+  const rows: T[] = [];
+
+  for (;;) {
+    const page = await koios<T[]>(`${path}${separator}offset=${rows.length}`, body);
+    rows.push(...page);
+    if (page.length < KOIOS_PAGE_SIZE) return rows;
+  }
+}
