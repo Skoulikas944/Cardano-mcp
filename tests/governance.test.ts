@@ -17,8 +17,15 @@ const drep = drepFixture[0]!;
 /** Answers koios() and koiosAll() by endpoint, so tests do not depend on call order. */
 function mockEndpoints(responses: Record<string, unknown>) {
   const respond = async (path: string) => {
-    const endpoint = path.split("?")[0]!;
+    const { pathname: endpoint, searchParams } = new URL(path, "https://koios.test");
     if (!(endpoint in responses)) throw new Error(`Unexpected Koios call: ${path}`);
+
+    // Koios answers 400 when sorting by a column that is left out of `select`.
+    const selected = searchParams.get("select")?.split(",");
+    const sortedBy = searchParams.get("order")?.split(",").map((o) => o.split(".")[0]!) ?? [];
+    const missing = sortedBy.filter((column) => selected && !selected.includes(column));
+    if (missing.length) throw new Error(`Sorted by unselected column ${missing}: ${path}`);
+
     return responses[endpoint];
   };
   koiosMock.mockImplementation(respond as never);
