@@ -557,7 +557,7 @@ export function registerGovernanceModule(server: McpServer): void {
           koios<KoiosDRepInfo[]>("/drep_info", { _drep_ids: [drep_id] }),
           koiosAll<KoiosVoterVote>("/drep_votes?order=block_time.desc,proposal_id.asc", { _drep_id: drep_id }),
           koiosAll<Pick<KoiosProposal, "proposal_id" | "proposal_type">>(
-            "/proposal_list?select=proposal_id,proposal_type&order=block_time.desc,proposal_id.asc"
+            "/proposal_list?select=proposal_id,proposal_type&order=proposal_id.asc"
           ),
         ]);
         const actionTypeById = new Map(
