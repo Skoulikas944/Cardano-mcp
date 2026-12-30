@@ -224,7 +224,7 @@ async function currentEpoch(): Promise<number> {
 const VOTING_POWER_TIMEOUT_MS = 20_000;
 
 /**
- * Current voting power of every DRep, or null if Koios does not deliver it in time.
+ * Current voting power of every DRep, or null if Koios fails or takes too long.
  * /drep_list has no voting power, and /drep_info would need every ID in a request
  * body that Koios limits to 1 kB. This endpoint takes about 3 s on mainnet, but
  * more than 20 s per page on preview.
@@ -522,7 +522,7 @@ export function registerGovernanceModule(server: McpServer): void {
           total_voting_power_lovelace: totalVotingPower,
           total_voting_power_ada: lovelaceToAda(totalVotingPower),
           ...(!votingPowers && {
-            note: "Koios did not return voting power in time, so it is null here. Use get_drep_info for a single DRep.",
+            note: "Koios did not return voting power for the full list, so it is null here. Use get_drep_info for a single DRep.",
           }),
           dreps: filtered.map((d) => ({
             drep_id:           d.drep_id,
