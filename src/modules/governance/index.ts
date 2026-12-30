@@ -133,6 +133,12 @@ async function fetchCip100(url: string | null): Promise<CipMetadataDocument | nu
   return null;
 }
 
+// Anyone can submit a proposal, and nothing on chain checks its metadata, so a
+// field that should be text can hold any JSON value.
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
 function extractProposalMeta(doc: CipMetadataDocument | null | undefined): {
   title: string | null;
   abstract: string | null;
@@ -141,10 +147,10 @@ function extractProposalMeta(doc: CipMetadataDocument | null | undefined): {
 } {
   const body = doc?.body ?? {};
   return {
-    title:      body.title      ?? null,
-    abstract:   body.abstract   ?? null,
-    rationale:  body.rationale  ?? null,
-    motivation: body.motivation ?? null,
+    title:      textOrNull(body.title),
+    abstract:   textOrNull(body.abstract),
+    rationale:  textOrNull(body.rationale),
+    motivation: textOrNull(body.motivation),
   };
 }
 
@@ -213,6 +219,27 @@ async function currentEpoch(): Promise<number> {
   const [tip] = await koios<Array<{ epoch_no: number }>>("/tip");
   if (!tip) throw new Error("No chain tip returned from Koios");
   return tip.epoch_no;
+}
+
+const VOTING_POWER_TIMEOUT_MS = 20_000;
+
+/**
+ * Current voting power of every DRep, or null if Koios does not deliver it in time.
+ * /drep_list has no voting power, and /drep_info would need every ID in a request
+ * body that Koios limits to 1 kB. This endpoint takes about 3 s on mainnet, but
+ * more than 20 s per page on preview.
+ */
+async function fetchVotingPowers(epoch: number): Promise<Map<string, string> | null> {
+  try {
+    const rows = await koiosAll<{ drep_id: string; amount: string }>(
+      `/drep_voting_power_history?_epoch_no=${epoch}&order=drep_id.asc`,
+      undefined,
+      AbortSignal.timeout(VOTING_POWER_TIMEOUT_MS)
+    );
+    return new Map(rows.map((r) => [r.drep_id, r.amount]));
+  } catch {
+    return null;
+  }
 }
 
 async function findProposal(proposalId: string): Promise<KoiosProposal<CipMetadataDocument>> {
@@ -472,27 +499,31 @@ export function registerGovernanceModule(server: McpServer): void {
     },
     async ({ status }) => {
       try {
-        // /drep_list has no voting power, and /drep_info would need every ID in the request body.
         const epoch = await currentEpoch();
         const [dreps, votingPowers] = await Promise.all([
           koiosAll<KoiosDRepListItem>("/drep_list?order=drep_id.asc"),
-          koiosAll<{ drep_id: string; amount: string }>(
-            `/drep_voting_power_history?_epoch_no=${epoch}&order=drep_id.asc`
-          ),
+          fetchVotingPowers(epoch),
         ]);
-        const votingPowerById = new Map(votingPowers.map((v) => [v.drep_id, v.amount]));
 
         const filtered = dreps
           .filter((d) => status === "any" || d.registered === (status === "registered"))
-          .map((d) => ({ ...d, voting_power: votingPowerById.get(d.drep_id) ?? "0" }));
+          .map((d) => ({
+            ...d,
+            voting_power: votingPowers && (votingPowers.get(d.drep_id) ?? "0"),
+          }));
 
-        const totalVotingPower = filtered.reduce((sum, d) => sum + BigInt(d.voting_power), 0n);
+        const totalVotingPower =
+          votingPowers &&
+          filtered.reduce((sum, d) => sum + BigInt(d.voting_power ?? 0), 0n).toString();
 
         return ok({
           count: filtered.length,
           epoch,
-          total_voting_power_lovelace: totalVotingPower.toString(),
-          total_voting_power_ada: lovelaceToAda(totalVotingPower.toString()),
+          total_voting_power_lovelace: totalVotingPower,
+          total_voting_power_ada: lovelaceToAda(totalVotingPower),
+          ...(!votingPowers && {
+            note: "Koios did not return voting power in time, so it is null here. Use get_drep_info for a single DRep.",
+          }),
           dreps: filtered.map((d) => ({
             drep_id:           d.drep_id,
             voting_power_ada:  lovelaceToAda(d.voting_power),

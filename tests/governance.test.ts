@@ -134,6 +134,22 @@ describe("governance module", () => {
       expect((await list({ action_type: "ParameterChange" })).count).toBe(0);
     });
 
+    it("survives a proposal whose metadata is not text", async () => {
+      mockEndpoints({
+        "/proposal_list": [
+          { ...proposal, meta_url: null, meta_json: { body: { title: ["x"], abstract: { a: 1 } } } },
+          proposal,
+        ],
+      });
+
+      const data = await list({});
+
+      expect(data.proposals.map((p: { title: string | null }) => p.title)).toEqual([
+        null,
+        "Test proposal",
+      ]);
+    });
+
     it("returns error on koios failure", async () => {
       koiosAllMock.mockRejectedValueOnce(new Error("Koios unavailable"));
 
@@ -266,6 +282,19 @@ describe("governance module", () => {
         "10000000000",
         "0",
       ]);
+    });
+
+    it("still lists dreps, without voting power, when Koios is too slow to return it", async () => {
+      mockEndpoints({ "/tip": [{ epoch_no: 460 }], "/drep_list": listed });
+
+      const result = await server.tools["list_dreps"]!.handler({ status: "registered" });
+
+      expect(result.isError).toBeUndefined();
+      const data = JSON.parse(result.content[0].text);
+      expect(data.count).toBe(2);
+      expect(data.total_voting_power_lovelace).toBeNull();
+      expect(data.dreps[0].voting_power_lovelace).toBeNull();
+      expect(data.note).toContain("get_drep_info");
     });
 
     it.each([
